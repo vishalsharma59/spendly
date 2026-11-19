@@ -119,6 +119,8 @@
     -moz-osx-font-smoothing: grayscale;
     min-width: 0;
     overflow-x: hidden;
+    /* Stops the whole page rubber-banding behind the fixed chrome on iOS. */
+    overscroll-behavior-y: none;
   }
 
   body {
@@ -126,6 +128,18 @@
     font-family: var(--font-sans);
     min-width: 0;
     overflow-x: hidden;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Native-app feel: no long-press callout or accidental text selection on
+     controls, but keep selection available in real content. */
+  button,
+  a,
+  [role="button"] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   button,
@@ -205,6 +219,82 @@
     border-radius: inherit;
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     z-index: -1;
+  }
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+  .h-safe-bottom {
+    height: env(safe-area-inset-bottom);
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Horizontal chip strips that snap like a native segmented scroller. */
+  .snap-strip {
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+  .snap-strip > * {
+    scroll-snap-align: start;
+  }
+
+  /* Hairline divider list — used instead of grids of bordered cards. */
+  .divide-hairline > * + * {
+    border-top: 1px solid rgb(28, 28, 35);
+  }
+
+  .tap-dim {
+    transition: opacity 0.12s ease, transform 0.12s ease;
+  }
+  .tap-dim:active {
+    opacity: 0.6;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (min-width: 640px) {
+  .animate-sheet-up {
+    animation: fade-in 0.16s ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-up {
+    animation: none;
   }
 }
 

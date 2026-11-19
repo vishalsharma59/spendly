@@ -190,6 +190,163 @@ export const expensesApi = {
     }),
 };
 
+export type CreditMethod = "cash" | "upi" | "bank_transfer" | "other";
+
+export interface Credit {
+  _id: string;
+  userId: string;
+  amount: number;
+  source?: string;
+  description?: string;
+  date: string;
+  method: CreditMethod;
+  createdAt: string;
+}
+
+export interface CreditFilters {
+  startDate?: string;
+  endDate?: string;
+  source?: string;
+  page?: number;
+  limit?: number;
+  sortBy?: string;
+  order?: "asc" | "desc";
+}
+
+export interface PaginatedCredits {
+  data: Credit[];
+  meta: { filteredTotal: number };
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface CreditInput {
+  amount: number;
+  source?: string;
+  description?: string;
+  date: string;
+  method?: CreditMethod;
+}
+
+export const creditsApi = {
+  getAll: async (
+    token: string,
+    filters: CreditFilters = {},
+  ): Promise<PaginatedCredits> => {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(
+      ([k, v]) => v !== undefined && v !== "" && params.set(k, String(v)),
+    );
+    const qs = params.toString();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const response = await fetch(
+      `${API_BASE_URL}/credits${qs ? `?${qs}` : ""}`,
+      { headers },
+    );
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok)
+      throw new Error(json.error || `API Error: ${response.status}`);
+    return {
+      data: json.data || [],
+      meta: json.meta || { filteredTotal: 0 },
+      pagination: json.pagination,
+    };
+  },
+
+  create: (token: string, body: CreditInput) =>
+    apiCall<Credit>("/credits", {
+      method: "POST",
+      body: JSON.stringify(body),
+      token,
+    }),
+
+  update: (token: string, id: string, body: CreditInput) =>
+    apiCall<Credit>(`/credits/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      token,
+    }),
+
+  delete: (token: string, id: string) =>
+    apiCall<{ message: string }>(`/credits/${id}`, {
+      method: "DELETE",
+      token,
+    }),
+
+  getBySource: (
+    token: string,
+    params?: { startDate?: string; endDate?: string },
+  ) => {
+    const qs = params ? new URLSearchParams(params as any).toString() : "";
+    return apiCall<CreditSourceData[]>(
+      `/credits/analytics/by-source${qs ? `?${qs}` : ""}`,
+      { token },
+    );
+  },
+};
+
+export interface CreditSourceData {
+  source: string;
+  total: number;
+  count: number;
+  lastDate: string;
+}
+
+export interface BalancePeriod {
+  spent: number;
+  received: number;
+  net: number;
+  expenseCount: number;
+  creditCount: number;
+}
+
+export interface BalanceSummary {
+  today: BalancePeriod;
+  thisWeek: BalancePeriod;
+  thisMonth: BalancePeriod;
+  allTime: BalancePeriod;
+}
+
+export interface DailyBalance {
+  date: string;
+  spent: number;
+  received: number;
+  net: number;
+}
+
+export interface MonthlyBalance {
+  label: string;
+  month: string;
+  spent: number;
+  received: number;
+  net: number;
+}
+
+export const balanceApi = {
+  getSummary: (token: string) =>
+    apiCall<BalanceSummary>("/balance/summary", { token }),
+
+  getDaily: (
+    token: string,
+    params?: { startDate?: string; endDate?: string },
+  ) => {
+    const qs = params ? new URLSearchParams(params as any).toString() : "";
+    return apiCall<DailyBalance[]>(`/balance/daily${qs ? `?${qs}` : ""}`, {
+      token,
+    });
+  },
+
+  getMonthly: (token: string, months = 6) =>
+    apiCall<MonthlyBalance[]>(`/balance/monthly?months=${months}`, { token }),
+};
+
 export interface Summary {
   today: { total: number; count: number };
   thisWeek: { total: number; count: number };

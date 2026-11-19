@@ -1,217 +1,421 @@
-'use client';
+"use client";
 
-import { useEffect } from 'react';
-import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { fetchSummary, fetchAllAnalytics } from '@/store/slices/analyticsSlice';
-import { fetchExpenses } from '@/store/slices/expensesSlice';
-import { fetchCategories } from '@/store/slices/categoriesSlice';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { useEffect, useMemo } from "react";
+import Link from "next/link";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { fetchAllAnalytics } from "@/store/slices/analyticsSlice";
+import { fetchExpenses } from "@/store/slices/expensesSlice";
+import { fetchCredits } from "@/store/slices/creditsSlice";
+import { fetchCategories } from "@/store/slices/categoriesSlice";
+import { formatCurrency, formatShortDate } from "@/lib/utils";
+import { AppHeader } from "@/components/dashboard/app-header";
 import {
-  TrendingUp, TrendingDown, Wallet, Calendar, ArrowUpRight,
-  Receipt, Tag, Sparkles, AlertCircle, CheckCircle, Info
-} from 'lucide-react';
+  TrendingDown,
+  Receipt,
+  ArrowDownLeft,
+  Sparkles,
+  AlertCircle,
+  CheckCircle,
+  Info,
+  ArrowRight,
+} from "lucide-react";
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell
-} from 'recharts';
-import Link from 'next/link';
-
-const statCard = (icon: React.ReactNode, label: string, value: string, sub: string, color: string) => (
-  <div className="min-w-0 rounded-2xl p-4 space-y-4 card-hover sm:p-5"
-    style={{ background: 'rgb(15,15,18)', border: '1px solid rgb(28,28,35)' }}>
-    <div className="flex items-center justify-between">
-      <div className="w-10 h-10 rounded-xl flex items-center justify-center"
-        style={{ background: `${color}18` }}>
-        <div style={{ color }}>{icon}</div>
-      </div>
-      <ArrowUpRight className="w-4 h-4 text-zinc-600" />
-    </div>
-    <div>
-      <div className="text-xs text-zinc-500 mb-1">{label}</div>
-      <div className="font-syne text-xl font-bold text-white break-words sm:text-2xl">{value}</div>
-      <div className="text-xs text-zinc-600 mt-1">{sub}</div>
-    </div>
-  </div>
-);
+  BarChart,
+  Bar,
+  XAxis,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from "recharts";
 
 const insightIcon: Record<string, React.ReactNode> = {
-  warning: <AlertCircle className="w-4 h-4 text-yellow-400 shrink-0 mt-0.5" />,
-  success: <CheckCircle className="w-4 h-4 text-green-400 shrink-0 mt-0.5" />,
-  info: <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />,
+  warning: <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />,
+  success: <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-green-400" />,
+  info: <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />,
+};
+
+const panel = {
+  background: "rgb(15,15,18)",
+  border: "1px solid rgb(28,28,35)",
 };
 
 export default function DashboardPage() {
   const dispatch = useAppDispatch();
   const { user, token } = useAppSelector((s) => s.auth);
-  const { summary, daily, byCategory, insights, loading } = useAppSelector((s) => s.analytics);
+  const { balance, dailyBalance, byCategory, insights } = useAppSelector(
+    (s) => s.analytics,
+  );
   const { items: expenses } = useAppSelector((s) => s.expenses);
-  const { items: categories } = useAppSelector((s) => s.categories);
+  const { items: credits } = useAppSelector((s) => s.credits);
 
   useEffect(() => {
     if (!token) return;
     dispatch(fetchAllAnalytics({ token }));
-    dispatch(fetchExpenses({ token, filters: { limit: 5 } }));
+    dispatch(fetchExpenses({ token, filters: { limit: 8 } }));
+    dispatch(fetchCredits({ token, filters: { limit: 8 } }));
     dispatch(fetchCategories(token));
   }, [token, dispatch]);
 
-  const recentExpenses = expenses.slice(0, 5);
+  const month = balance?.thisMonth;
+  const net = month?.net ?? 0;
+  const spent = month?.spent ?? 0;
+  const received = month?.received ?? 0;
+  const recoveredPct = spent > 0 ? Math.min((received / spent) * 100, 100) : 0;
+
+  /** Expenses and credits interleaved into one chronological feed. */
+  const activity = useMemo(() => {
+    const rows = [
+      ...expenses.map((e) => ({
+        id: `e-${e._id}`,
+        kind: "expense" as const,
+        title: e.description || e.categoryId?.name || "Expense",
+        meta: e.categoryId?.name || "Uncategorised",
+        icon: e.categoryId?.icon || "💸",
+        tint: e.categoryId?.color || "#6366f1",
+        amount: e.amount,
+        date: e.date,
+      })),
+      ...credits.map((c) => ({
+        id: `c-${c._id}`,
+        kind: "credit" as const,
+        title: c.source || "Credit received",
+        meta: c.description || "Contribution",
+        icon: "↙",
+        tint: "#22c55e",
+        amount: c.amount,
+        date: c.date,
+      })),
+    ];
+    return rows
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .slice(0, 6);
+  }, [expenses, credits]);
+
+  const chartData = useMemo(() => dailyBalance.slice(-14), [dailyBalance]);
+  const topCategories = byCategory.slice(0, 5);
+  const categoryMax = topCategories[0]?.total || 1;
+
+  const greeting = (() => {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning";
+    if (h < 17) return "Good afternoon";
+    return "Good evening";
+  })();
+
+  const firstName = user?.name?.split(" ")[0] || "there";
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 pb-6 sm:px-6 lg:space-y-8 lg:p-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-zinc-500 text-sm mb-1">Good to see you back,</p>
-          <h1 className="font-syne text-2xl font-bold text-white break-words sm:text-3xl">{user?.name} <span className="gradient-text">👋</span></h1>
-        </div>
-        <Link href="/dashboard/expenses"
-          className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-white transition-all hover:opacity-90 sm:w-auto"
-          style={{ background: 'linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))' }}>
-          <Receipt className="w-4 h-4" />
-          Add Expense
-        </Link>
-      </div>
+    <div className="pb-6">
+      <AppHeader
+        title={`${greeting}, ${firstName}`}
+        subtitle={new Date().toLocaleDateString("en-IN", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        })}
+      />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {statCard(<Wallet className="w-5 h-5" />, "Today's Spend", formatCurrency(summary?.today.total || 0), `${summary?.today.count || 0} transactions`, '#6366f1')}
-        {statCard(<Calendar className="w-5 h-5" />, "This Week", formatCurrency(summary?.thisWeek.total || 0), `${summary?.thisWeek.count || 0} transactions`, '#8b5cf6')}
-        {statCard(<TrendingUp className="w-5 h-5" />, "This Month", formatCurrency(summary?.thisMonth.total || 0), `${summary?.thisMonth.count || 0} transactions`, '#a78bfa')}
-        {statCard(<Tag className="w-5 h-5" />, "Categories", categories.length.toString(), `${summary?.allTime.count || 0} total expenses`, '#c4b5fd')}
-      </div>
+      <div className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6 lg:space-y-6 lg:px-8 lg:pt-6">
+        {/* Net balance hero */}
+        <section
+          className="relative overflow-hidden rounded-3xl p-5 sm:p-6"
+          style={{
+            background:
+              "linear-gradient(145deg, rgb(24,22,46) 0%, rgb(15,15,20) 60%)",
+            border: "1px solid rgb(40,38,66)",
+          }}
+        >
+          <div
+            className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full opacity-40 blur-3xl"
+            style={{ background: "rgb(99,102,241)" }}
+          />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="min-w-0 rounded-2xl p-4 sm:p-6 lg:col-span-2" style={{ background: 'rgb(15,15,18)', border: '1px solid rgb(28,28,35)' }}>
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h2 className="font-syne font-bold text-white">Daily Spending</h2>
-              <p className="text-xs text-zinc-500 mt-0.5">Last 30 days</p>
+          <div className="relative">
+            <p className="text-xs uppercase tracking-wider text-indigo-300/70">
+              Net this month
+            </p>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-syne text-[2.5rem] font-bold leading-none text-white sm:text-5xl">
+                {formatCurrency(Math.abs(net))}
+              </span>
+              {net < 0 && (
+                <span className="text-sm font-medium text-green-400">
+                  ahead
+                </span>
+              )}
             </div>
-            <TrendingDown className="w-5 h-5 text-indigo-400" />
-          </div>
-          {daily.length === 0 ? (
-            <div className="flex items-center justify-center h-48 text-zinc-600 text-sm">No data yet</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={daily} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                <XAxis dataKey="date" tick={{ fill: '#52525b', fontSize: 11 }}
-                  tickFormatter={(v) => v.slice(5)} />
-                <YAxis tick={{ fill: '#52525b', fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{ background: 'rgb(20,20,25)', border: '1px solid rgb(38,38,50)', borderRadius: 12, color: '#fff' }}
-                  formatter={(v: any) => [formatCurrency(v), 'Spent']}
-                />
-                <Bar dataKey="total" radius={[6, 6, 0, 0]}
-                  fill="url(#barGradient)" />
-                <defs>
-                  <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="rgb(99,102,241)" />
-                    <stop offset="100%" stopColor="rgb(139,92,246)" stopOpacity={0.6} />
-                  </linearGradient>
-                </defs>
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </div>
+            <p className="mt-2 text-xs text-zinc-400">
+              {received > 0
+                ? `${formatCurrency(spent)} paid · ${formatCurrency(received)} back`
+                : "What has actually left your pocket"}
+            </p>
 
-        <div className="min-w-0 rounded-2xl p-4 sm:p-6" style={{ background: 'rgb(15,15,18)', border: '1px solid rgb(28,28,35)' }}>
-          <div className="mb-6">
-            <h2 className="font-syne font-bold text-white">By Category</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">This month</p>
-          </div>
-          {byCategory.length === 0 ? (
-            <div className="flex items-center justify-center h-48 text-zinc-600 text-sm">No data yet</div>
-          ) : (
-            <>
-              <ResponsiveContainer width="100%" height={160}>
-                <PieChart>
-                  <Pie data={byCategory} cx="50%" cy="50%" innerRadius={45} outerRadius={70}
-                    dataKey="total" paddingAngle={3}>
-                    {byCategory.map((entry, i) => (
-                      <Cell key={i} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{ background: 'rgb(20,20,25)', border: '1px solid rgb(38,38,50)', borderRadius: 12, color: '#fff' }}
-                    formatter={(v: any) => [formatCurrency(v), 'Spent']}
+            {spent > 0 && (
+              <div className="mt-4">
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full transition-all duration-700"
+                    style={{
+                      width: `${recoveredPct}%`,
+                      background:
+                        "linear-gradient(90deg, rgb(34,197,94), rgb(16,185,129))",
+                    }}
                   />
-                </PieChart>
+                </div>
+                <p className="mt-1.5 text-[0.6875rem] text-zinc-500">
+                  {recoveredPct.toFixed(0)}% of what you paid has come back
+                </p>
+              </div>
+            )}
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <Link
+                href="/dashboard/expenses"
+                className="flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-white tap-dim"
+                style={{
+                  background:
+                    "linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))",
+                }}
+              >
+                <Receipt className="h-4 w-4" />
+                Add spend
+              </Link>
+              <Link
+                href="/dashboard/credits"
+                className="flex items-center justify-center gap-2 rounded-xl border border-green-500/25 py-3 text-sm font-semibold text-green-400 tap-dim"
+                style={{ background: "rgba(34,197,94,0.08)" }}
+              >
+                <ArrowDownLeft className="h-4 w-4" />
+                Add credit
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* Period figures — hairline-split rows, one panel */}
+        <section className="overflow-hidden rounded-2xl" style={panel}>
+          <div
+            className="grid grid-cols-3 divide-x"
+            style={{ borderColor: "rgb(28,28,35)" }}
+          >
+            {[
+              { label: "Today", data: balance?.today },
+              { label: "This week", data: balance?.thisWeek },
+              { label: "All time", data: balance?.allTime },
+            ].map(({ label, data }) => (
+              <div key={label} className="min-w-0 px-2 py-4 text-center">
+                <div className="text-[0.625rem] uppercase tracking-wider text-zinc-600">
+                  {label}
+                </div>
+                <div className="font-syne mt-1 truncate text-base font-bold text-white sm:text-lg">
+                  {formatCurrency(data?.net ?? 0)}
+                </div>
+                <div className="mt-0.5 truncate text-[0.625rem] text-zinc-600">
+                  {data?.expenseCount ?? 0} spends
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Daily net chart */}
+        <section className="overflow-hidden rounded-2xl p-4 sm:p-5" style={panel}>
+          <div className="mb-4 flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-syne text-sm font-bold text-white sm:text-base">
+                Daily net
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Last {chartData.length || 14} days · spend minus credits
+              </p>
+            </div>
+            <TrendingDown className="h-4 w-4 shrink-0 text-indigo-400" />
+          </div>
+
+          {chartData.length === 0 ? (
+            <div className="flex h-36 items-center justify-center text-sm text-zinc-600">
+              No activity yet
+            </div>
+          ) : (
+            <div className="-mx-1 h-40 sm:h-48">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={chartData}
+                  margin={{ top: 4, right: 4, left: 4, bottom: 0 }}
+                >
+                  <XAxis
+                    dataKey="date"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "#52525b", fontSize: 10 }}
+                    tickFormatter={(v: string) => v.slice(8)}
+                    interval="preserveStartEnd"
+                    minTickGap={12}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                    contentStyle={{
+                      background: "rgb(20,20,25)",
+                      border: "1px solid rgb(38,38,50)",
+                      borderRadius: 12,
+                      color: "#fff",
+                      fontSize: 12,
+                    }}
+                    labelFormatter={(v: string) => formatShortDate(v)}
+                    formatter={(v: any) => [formatCurrency(v as number), "Net"]}
+                  />
+                  <Bar dataKey="net" radius={[5, 5, 0, 0]} maxBarSize={26}>
+                    {chartData.map((d) => (
+                      <Cell
+                        key={d.date}
+                        fill={d.net >= 0 ? "rgb(99,102,241)" : "rgb(34,197,94)"}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
               </ResponsiveContainer>
-              <div className="space-y-2 mt-3">
-                {byCategory.slice(0, 4).map((cat) => (
-                  <div key={cat.categoryId} className="flex items-center justify-between gap-3 text-xs">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <div className="w-2 h-2 rounded-full" style={{ background: cat.color }} />
-                      <span className="truncate text-zinc-400">{cat.name}</span>
+            </div>
+          )}
+        </section>
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-6">
+          {/* Recent activity */}
+          <section className="overflow-hidden rounded-2xl" style={panel}>
+            <div className="flex items-center justify-between px-4 py-3.5 sm:px-5">
+              <h2 className="font-syne text-sm font-bold text-white sm:text-base">
+                Recent activity
+              </h2>
+              <Link
+                href="/dashboard/expenses"
+                className="-mr-2 -my-2 flex h-9 items-center gap-1 px-2 text-xs text-indigo-400"
+              >
+                View all <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
+
+            {activity.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-zinc-600">
+                <Receipt className="h-7 w-7" />
+                <p className="text-sm">Nothing logged yet</p>
+                <Link
+                  href="/dashboard/expenses"
+                  className="text-xs text-indigo-400"
+                >
+                  Add your first expense →
+                </Link>
+              </div>
+            ) : (
+              <div
+                className="divide-hairline border-t"
+                style={{ borderColor: "rgb(28,28,35)" }}
+              >
+                {activity.map((row) => (
+                  <div
+                    key={row.id}
+                    className="flex items-center gap-3 px-4 py-3 sm:px-5"
+                  >
+                    <div
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm"
+                      style={{ background: `${row.tint}1f`, color: row.tint }}
+                    >
+                      <span>{row.icon}</span>
                     </div>
-                    <span className="shrink-0 text-zinc-300 font-medium">{formatCurrency(cat.total)}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-zinc-200">
+                        {row.title}
+                      </div>
+                      <div className="truncate text-xs text-zinc-600">
+                        {row.meta} · {formatShortDate(row.date)}
+                      </div>
+                    </div>
+                    <div
+                      className={`font-syne shrink-0 text-sm font-bold ${
+                        row.kind === "credit" ? "text-green-400" : "text-white"
+                      }`}
+                    >
+                      {row.kind === "credit" ? "+" : "−"}
+                      {formatCurrency(row.amount)}
+                    </div>
                   </div>
                 ))}
               </div>
-            </>
-          )}
-        </div>
-      </div>
+            )}
+          </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="min-w-0 rounded-2xl p-4 sm:p-6 lg:col-span-2" style={{ background: 'rgb(15,15,18)', border: '1px solid rgb(28,28,35)' }}>
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="font-syne font-bold text-white">Recent Expenses</h2>
-            <Link href="/dashboard/expenses" className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors">
-              View all →
-            </Link>
-          </div>
-          {recentExpenses.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 space-y-3 text-zinc-600">
-              <Receipt className="w-8 h-8" />
-              <p className="text-sm">No expenses yet</p>
-              <Link href="/dashboard/expenses"
-                className="text-xs text-indigo-400 hover:text-indigo-300">Add your first expense →</Link>
+          {/* Category breakdown */}
+          <section className="overflow-hidden rounded-2xl" style={panel}>
+            <div className="flex items-center justify-between px-4 py-3.5 sm:px-5">
+              <h2 className="font-syne text-sm font-bold text-white sm:text-base">
+                Where it went
+              </h2>
+              <Link
+                href="/dashboard/analytics"
+                className="-mr-2 -my-2 flex h-9 items-center gap-1 px-2 text-xs text-indigo-400"
+              >
+                Stats <ArrowRight className="h-3 w-3" />
+              </Link>
             </div>
-          ) : (
-            <div className="space-y-3">
-              {recentExpenses.map((exp) => (
-                <div key={exp._id} className="flex items-center gap-3 rounded-xl p-3 transition-colors hover:bg-white/5 sm:gap-4">
-                  <div className="w-9 h-9 rounded-xl flex items-center justify-center text-sm shrink-0"
-                    style={{ background: `${exp.categoryId?.color || '#6366f1'}20` }}>
-                    <span>{exp.categoryId?.icon || '💸'}</span>
+
+            {topCategories.length === 0 ? (
+              <div className="px-4 py-10 text-center text-sm text-zinc-600">
+                No spending this month
+              </div>
+            ) : (
+              <div
+                className="space-y-3.5 border-t px-4 py-4 sm:px-5"
+                style={{ borderColor: "rgb(28,28,35)" }}
+              >
+                {topCategories.map((cat) => (
+                  <div key={cat.categoryId}>
+                    <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
+                      <span className="flex min-w-0 items-center gap-2 text-zinc-300">
+                        <span className="shrink-0">{cat.icon}</span>
+                        <span className="truncate">{cat.name}</span>
+                      </span>
+                      <span className="font-syne shrink-0 font-semibold text-zinc-200">
+                        {formatCurrency(cat.total)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${(cat.total / categoryMax) * 100}%`,
+                          background: cat.color,
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium text-zinc-200 truncate">{exp.description}</div>
-                    <div className="text-xs text-zinc-600">{formatDate(exp.date)}</div>
-                  </div>
-                  <div className="shrink-0 text-right text-sm font-semibold text-white">{formatCurrency(exp.amount)}</div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </section>
         </div>
 
-        <div className="min-w-0 rounded-2xl p-4 sm:p-6" style={{ background: 'rgb(15,15,18)', border: '1px solid rgb(28,28,35)' }}>
-          <div className="flex items-center gap-2 mb-5">
-            <Sparkles className="w-4 h-4 text-indigo-400" />
-            <h2 className="font-syne font-bold text-white">Insights</h2>
-          </div>
-          {insights.length === 0 ? (
-            <div className="text-zinc-600 text-sm text-center py-8">
-              Add more expenses to get insights
+        {/* Insights */}
+        {insights.length > 0 && (
+          <section className="overflow-hidden rounded-2xl" style={panel}>
+            <div className="flex items-center gap-2 px-4 py-3.5 sm:px-5">
+              <Sparkles className="h-4 w-4 text-indigo-400" />
+              <h2 className="font-syne text-sm font-bold text-white sm:text-base">
+                Insights
+              </h2>
             </div>
-          ) : (
-            <div className="space-y-3">
+            <div
+              className="divide-hairline border-t"
+              style={{ borderColor: "rgb(28,28,35)" }}
+            >
               {insights.map((ins, i) => (
-                <div key={i} className="flex gap-3 p-3 rounded-xl"
-                  style={{
-                    background: ins.type === 'warning' ? 'rgba(234,179,8,0.08)' :
-                      ins.type === 'success' ? 'rgba(34,197,94,0.08)' : 'rgba(99,102,241,0.08)',
-                    border: `1px solid ${ins.type === 'warning' ? 'rgba(234,179,8,0.15)' :
-                      ins.type === 'success' ? 'rgba(34,197,94,0.15)' : 'rgba(99,102,241,0.15)'}`,
-                  }}>
+                <div key={i} className="flex gap-3 px-4 py-3.5 sm:px-5">
                   {insightIcon[ins.type]}
-                  <p className="text-xs text-zinc-300 leading-relaxed">{ins.message}</p>
+                  <p className="text-sm leading-relaxed text-zinc-300">
+                    {ins.message}
+                  </p>
                 </div>
               ))}
             </div>
-          )}
-        </div>
+          </section>
+        )}
       </div>
     </div>
   );

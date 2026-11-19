@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   fetchExpenses,
@@ -9,262 +10,324 @@ import {
   deleteExpense,
 } from "@/store/slices/expensesSlice";
 import { fetchCategories } from "@/store/slices/categoriesSlice";
+import { fetchAllAnalytics } from "@/store/slices/analyticsSlice";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { AppHeader, Fab } from "@/components/dashboard/app-header";
+import { SheetModal } from "@/components/common/sheet-modal";
 import { toast } from "sonner";
 import {
   Plus,
   Search,
-  Pencil,
-  Trash2,
   Receipt,
-  Filter,
+  SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
   X,
   Loader2,
-  CreditCard,
-  Banknote,
-  Smartphone,
-  Building2,
+  Trash2,
+  Tag,
 } from "lucide-react";
 import type { Expense } from "@/lib/api";
 
-const PAYMENT_ICONS: Record<string, React.ReactNode> = {
-  cash: <Banknote className="w-3 h-3" />,
-  credit_card: <CreditCard className="w-3 h-3" />,
-  debit_card: <CreditCard className="w-3 h-3" />,
-  bank_transfer: <Building2 className="w-3 h-3" />,
-  upi: <Smartphone className="w-3 h-3" />,
-};
-
 const PAYMENT_LABELS: Record<string, string> = {
   cash: "Cash",
+  upi: "UPI",
   credit_card: "Credit",
   debit_card: "Debit",
   bank_transfer: "Bank",
-  upi: "UPI",
 };
 
-interface ExpenseModalProps {
-  open: boolean;
-  onClose: () => void;
-  editingExpense: Expense | null;
-}
+const PAGE_SIZE = 20;
 
-function ExpenseModal({ open, onClose, editingExpense }: ExpenseModalProps) {
+const toIso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
+
+const inputClass =
+  "w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-3 text-sm text-white placeholder-zinc-600 outline-none transition-colors focus:border-indigo-500";
+
+const labelClass = "mb-1.5 block text-xs font-medium text-zinc-400";
+
+const panel = {
+  background: "rgb(15,15,18)",
+  border: "1px solid rgb(28,28,35)",
+};
+
+function ExpenseSheet({
+  open,
+  onClose,
+  editing,
+}: {
+  open: boolean;
+  onClose: (changed: boolean) => void;
+  editing: Expense | null;
+}) {
   const dispatch = useAppDispatch();
   const { token } = useAppSelector((s) => s.auth);
   const { items: categories } = useAppSelector((s) => s.categories);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [form, setForm] = useState({
     categoryId: "",
     amount: "",
     description: "",
-    date: new Date().toISOString().split("T")[0],
+    date: toIso(new Date()),
     paymentMethod: "cash",
   });
 
   useEffect(() => {
-    if (editingExpense) {
+    if (!open) return;
+    if (editing) {
       setForm({
-        categoryId: editingExpense.categoryId?._id || "",
-        amount: String(editingExpense.amount),
-        description: editingExpense.description,
-        date: new Date(editingExpense.date).toISOString().split("T")[0],
-        paymentMethod: editingExpense.paymentMethod || "cash",
+        categoryId: editing.categoryId?._id || "",
+        amount: String(editing.amount),
+        description: editing.description || "",
+        date: toIso(new Date(editing.date)),
+        paymentMethod: editing.paymentMethod || "cash",
       });
     } else {
       setForm({
         categoryId: "",
         amount: "",
         description: "",
-        date: new Date().toISOString().split("T")[0],
+        date: toIso(new Date()),
         paymentMethod: "cash",
       });
     }
-  }, [editingExpense, open]);
-
-  if (!open) return null;
+  }, [editing, open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
+
+    const amount = parseFloat(form.amount);
+    if (!amount || amount <= 0) {
+      toast.error("Enter an amount greater than 0");
+      return;
+    }
+    if (!form.categoryId) {
+      toast.error("Pick a category");
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         categoryId: form.categoryId,
-        amount: parseFloat(form.amount),
-        description: form.description,
+        amount,
+        description: form.description.trim(),
         date: form.date,
         paymentMethod: form.paymentMethod,
       };
-      if (editingExpense) {
+      if (editing) {
         await dispatch(
-          updateExpense({ token, id: editingExpense._id, data: payload }),
+          updateExpense({ token, id: editing._id, data: payload }),
         ).unwrap();
         toast.success("Expense updated");
       } else {
         await dispatch(createExpense({ token, data: payload })).unwrap();
         toast.success("Expense added");
       }
-      onClose();
+      onClose(true);
     } catch (err: any) {
-      toast.error(err || "Failed to save expense");
+      toast.error(typeof err === "string" ? err : "Failed to save expense");
     } finally {
       setSaving(false);
     }
   };
 
-  const inputClass =
-    "w-full px-3 py-2.5 rounded-xl text-sm text-white placeholder-zinc-600 outline-none transition-all bg-zinc-900 border border-zinc-800 focus:border-indigo-500";
+  const handleDelete = async () => {
+    if (!token || !editing) return;
+    if (!confirm("Delete this expense?")) return;
+    setDeleting(true);
+    try {
+      await dispatch(deleteExpense({ token, id: editing._id })).unwrap();
+      toast.success("Expense deleted");
+      onClose(true);
+    } catch {
+      toast.error("Failed to delete");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center sm:p-4"
-      style={{ background: "rgba(0,0,0,0.8)" }}
-    >
-      <div
-        className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-2xl p-4 space-y-5 sm:max-h-[calc(100dvh-2rem)] sm:p-6"
-        style={{
-          background: "rgb(15,15,18)",
-          border: "1px solid rgb(38,38,50)",
-        }}
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="font-syne text-xl font-bold text-white">
-            {editingExpense ? "Edit Expense" : "Add New Expense"}
-          </h2>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-lg text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-400">
-                Amount (₹)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                placeholder="0.00"
-                required
-                className={inputClass}
-                value={form.amount}
-                onChange={(e) => setForm({ ...form, amount: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-400">Date</label>
-              <input
-                type="date"
-                required
-                className={inputClass}
-                value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400">
-              Description
-            </label>
-            <input
-              type="text"
-              placeholder="What did you spend on?"
-              className={inputClass}
-              value={form.description}
-              onChange={(e) =>
-                setForm({ ...form, description: e.target.value })
-              }
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400">
-              Category
-            </label>
-            <select
-              required
-              className={inputClass}
-              value={form.categoryId}
-              onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
-            >
-              <option value="">Select category</option>
-              {categories.map((cat) => (
-                <option key={cat._id} value={cat._id}>
-                  {cat.icon} {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400">
-              Payment Method
-            </label>
-            <div className="grid grid-cols-2 gap-2 min-[420px]:grid-cols-3 sm:grid-cols-5">
-              {Object.entries(PAYMENT_LABELS).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setForm({ ...form, paymentMethod: val })}
-                  className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl text-xs transition-all"
-                  style={{
-                    background:
-                      form.paymentMethod === val
-                        ? "rgba(99,102,241,0.15)"
-                        : "rgb(25,25,30)",
-                    border: `1px solid ${form.paymentMethod === val ? "rgba(99,102,241,0.4)" : "rgb(38,38,50)"}`,
-                    color:
-                      form.paymentMethod === val
-                        ? "rgb(165,180,252)"
-                        : "#71717a",
-                  }}
-                >
-                  {PAYMENT_ICONS[val]}
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3 pt-2 sm:flex-row">
+    <SheetModal
+      open={open}
+      onClose={() => onClose(false)}
+      title={editing ? "Edit expense" : "Add expense"}
+      subtitle="Money you paid out"
+      footer={
+        <div className="flex gap-3">
+          {editing && (
             <button
               type="button"
-              onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl text-sm font-medium text-zinc-400 border border-zinc-800 hover:bg-zinc-800 transition-colors"
+              onClick={handleDelete}
+              disabled={deleting}
+              aria-label="Delete expense"
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-red-500/25 text-red-400 tap-dim disabled:opacity-50"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-all hover:opacity-90 disabled:opacity-50"
-              style={{
-                background:
-                  "linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))",
-              }}
-            >
-              {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : editingExpense ? (
-                "Update"
+              {deleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                "Add Expense"
+                <Trash2 className="h-4 w-4" />
               )}
             </button>
+          )}
+          <button
+            type="submit"
+            form="expense-form"
+            disabled={saving}
+            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white tap-dim disabled:opacity-50"
+            style={{
+              background:
+                "linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))",
+            }}
+          >
+            {saving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : editing ? (
+              "Save changes"
+            ) : (
+              "Add expense"
+            )}
+          </button>
+        </div>
+      }
+    >
+      <form id="expense-form" onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={labelClass} htmlFor="expense-amount">
+            Amount
+          </label>
+          <div className="relative">
+            <span className="font-syne pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-bold text-indigo-400">
+              ₹
+            </span>
+            <input
+              id="expense-amount"
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0.01"
+              placeholder="0"
+              required
+              value={form.amount}
+              onChange={(e) => setForm({ ...form, amount: e.target.value })}
+              className="font-syne w-full rounded-2xl border border-zinc-800 bg-zinc-900 py-4 pl-11 pr-4 text-2xl font-bold text-white outline-none transition-colors placeholder:text-zinc-700 focus:border-indigo-500"
+            />
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">Category</span>
+            <Link
+              href="/dashboard/categories"
+              className="text-xs text-indigo-400"
+            >
+              Manage
+            </Link>
+          </div>
+
+          {categories.length === 0 ? (
+            <Link
+              href="/dashboard/categories"
+              className="flex items-center gap-2 rounded-xl border border-dashed border-zinc-700 px-4 py-4 text-sm text-zinc-500"
+            >
+              <Tag className="h-4 w-4" />
+              Create a category first →
+            </Link>
+          ) : (
+            <div className="grid grid-cols-4 gap-2 min-[400px]:grid-cols-5">
+              {categories.map((cat) => {
+                const active = form.categoryId === cat._id;
+                return (
+                  <button
+                    key={cat._id}
+                    type="button"
+                    onClick={() => setForm({ ...form, categoryId: cat._id })}
+                    className="flex flex-col items-center gap-1 rounded-xl px-1 py-2.5 tap-dim"
+                    style={{
+                      background: active ? `${cat.color}22` : "rgb(25,25,30)",
+                      border: `1px solid ${
+                        active ? cat.color : "rgb(38,38,50)"
+                      }`,
+                    }}
+                  >
+                    <span className="text-lg leading-none">{cat.icon}</span>
+                    <span
+                      className="w-full truncate text-center text-[0.625rem] leading-tight"
+                      style={{ color: active ? cat.color : "#71717a" }}
+                    >
+                      {cat.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="expense-desc">
+            Description <span className="text-zinc-600">(optional)</span>
+          </label>
+          <input
+            id="expense-desc"
+            type="text"
+            placeholder="What did you spend on?"
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            className={inputClass}
+          />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="expense-date">
+            Date
+          </label>
+          <input
+            id="expense-date"
+            type="date"
+            required
+            value={form.date}
+            onChange={(e) => setForm({ ...form, date: e.target.value })}
+            className={inputClass}
+          />
+        </div>
+
+        <div>
+          <span className={labelClass}>Paid with</span>
+          <div className="grid grid-cols-3 gap-2 min-[400px]:grid-cols-5">
+            {Object.entries(PAYMENT_LABELS).map(([value, label]) => {
+              const active = form.paymentMethod === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setForm({ ...form, paymentMethod: value })}
+                  className="rounded-xl py-3 text-xs font-medium tap-dim"
+                  style={{
+                    background: active
+                      ? "rgba(99,102,241,0.15)"
+                      : "rgb(25,25,30)",
+                    border: `1px solid ${
+                      active ? "rgba(99,102,241,0.4)" : "rgb(38,38,50)"
+                    }`,
+                    color: active ? "rgb(165,180,252)" : "#71717a",
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </form>
+    </SheetModal>
   );
 }
 
@@ -278,15 +341,14 @@ export default function ExpensesPage() {
   } = useAppSelector((s) => s.expenses);
   const { items: categories } = useAppSelector((s) => s.categories);
 
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editing, setEditing] = useState<Expense | null>(null);
   const [search, setSearch] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [page, setPage] = useState(1);
-  const [showFilters, setShowFilters] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const load = () => {
     if (!token) return;
@@ -295,7 +357,7 @@ export default function ExpensesPage() {
         token,
         filters: {
           page,
-          limit: 15,
+          limit: PAGE_SIZE,
           ...(filterCategory && { categoryId: filterCategory }),
           ...(startDate && { startDate }),
           ...(endDate && { endDate }),
@@ -305,34 +367,39 @@ export default function ExpensesPage() {
   };
 
   useEffect(() => {
-    if (token) {
-      dispatch(fetchCategories(token));
-    }
+    if (token) dispatch(fetchCategories(token));
   }, [token, dispatch]);
+
   useEffect(() => {
     load();
   }, [token, page, filterCategory, startDate, endDate]);
 
-  const handleDelete = async (id: string) => {
-    if (!token || !confirm("Delete this expense?")) return;
-    setDeletingId(id);
-    try {
-      await dispatch(deleteExpense({ token, id })).unwrap();
-      toast.success("Expense deleted");
-      load();
-    } catch {
-      toast.error("Failed to delete");
-    } finally {
-      setDeletingId(null);
-    }
-  };
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return expenses;
+    return expenses.filter(
+      (e) =>
+        (e.description || "").toLowerCase().includes(q) ||
+        (e.categoryId?.name || "").toLowerCase().includes(q),
+    );
+  }, [expenses, search]);
 
-  const filtered = expenses.filter(
-    (e) =>
-      search === "" ||
-      e.description.toLowerCase().includes(search.toLowerCase()) ||
-      (e.categoryId?.name || "").toLowerCase().includes(search.toLowerCase()),
+  const grouped = useMemo(() => {
+    const map = new Map<string, Expense[]>();
+    for (const e of filtered) {
+      const key = toIso(new Date(e.date));
+      map.set(key, [...(map.get(key) || []), e]);
+    }
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filtered]);
+
+  const pageTotal = useMemo(
+    () => filtered.reduce((t, e) => t + e.amount, 0),
+    [filtered],
   );
+
+  const activeFilterCount =
+    (filterCategory ? 1 : 0) + (startDate ? 1 : 0) + (endDate ? 1 : 0);
 
   const clearFilters = () => {
     setFilterCategory("");
@@ -340,270 +407,353 @@ export default function ExpensesPage() {
     setEndDate("");
     setPage(1);
   };
-  const hasFilters = filterCategory || startDate || endDate;
+
+  const openSheet = (expense: Expense | null) => {
+    setEditing(expense);
+    setSheetOpen(true);
+  };
+
+  const closeSheet = (changed: boolean) => {
+    setSheetOpen(false);
+    setEditing(null);
+    if (changed) {
+      load();
+      if (token) dispatch(fetchAllAnalytics({ token }));
+    }
+  };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 pb-6 sm:px-6 lg:p-8">
-      <ExpenseModal
-        open={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-          setEditingExpense(null);
-          load();
-        }}
-        editingExpense={editingExpense}
-      />
-
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="font-syne text-2xl font-bold text-white sm:text-3xl">
-            Expenses
-          </h1>
-          <p className="text-zinc-500 text-sm mt-1">
-            {pagination?.total
-              ? `${pagination.total} total expenses`
-              : "Track all your spending"}
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            setEditingExpense(null);
-            setModalOpen(true);
-          }}
-          className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-all hover:opacity-90 sm:w-auto"
-          style={{
-            background:
-              "linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))",
-          }}
-        >
-          <Plus className="w-4 h-4" />
-          Add Expense
-        </button>
-      </div>
-
-      <div
-        className="rounded-2xl p-4 space-y-3"
-        style={{
-          background: "rgb(15,15,18)",
-          border: "1px solid rgb(28,28,35)",
-        }}
-      >
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-600" />
-            <input
-              placeholder="Search expenses..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2.5 rounded-xl text-sm text-white placeholder-zinc-600 outline-none bg-zinc-900 border border-zinc-800 focus:border-indigo-500 transition-all"
-            />
-          </div>
+    <div className="pb-6">
+      <AppHeader
+        title="Expenses"
+        subtitle={
+          pagination?.total
+            ? `${pagination.total} logged`
+            : "Everything you paid out"
+        }
+        hideActionOnMobile
+        action={
           <button
-            onClick={() => setShowFilters(!showFilters)}
-            className="flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-all sm:justify-start"
+            onClick={() => openSheet(null)}
+            aria-label="Add expense"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-white tap-dim"
             style={{
-              background: showFilters
-                ? "rgba(99,102,241,0.15)"
-                : "rgb(25,25,30)",
-              border: `1px solid ${showFilters ? "rgba(99,102,241,0.3)" : "rgb(38,38,50)"}`,
-              color: showFilters ? "rgb(165,180,252)" : "#71717a",
+              background:
+                "linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))",
             }}
           >
-            <Filter className="w-4 h-4" />
-            Filters{" "}
-            {hasFilters && (
-              <span className="w-2 h-2 rounded-full bg-indigo-400 ml-1" />
+            <Plus className="h-5 w-5" />
+          </button>
+        }
+      />
+
+      <div className="mx-auto max-w-7xl space-y-4 px-4 pt-5 sm:px-6 lg:px-8 lg:pt-6">
+        {/* Search + filter trigger */}
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-600" />
+            <input
+              placeholder="Search expenses…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-3 pl-10 pr-10 text-sm text-white placeholder-zinc-600 outline-none transition-colors focus:border-indigo-500"
+            />
+            {search && (
+              <button
+                onClick={() => setSearch("")}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <button
+            onClick={() => setFiltersOpen(true)}
+            aria-label="Filters"
+            className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl tap-dim"
+            style={{
+              background:
+                activeFilterCount > 0 ? "rgba(99,102,241,0.15)" : "rgb(20,20,25)",
+              border: `1px solid ${
+                activeFilterCount > 0 ? "rgba(99,102,241,0.4)" : "rgb(32,32,40)"
+              }`,
+              color: activeFilterCount > 0 ? "rgb(165,180,252)" : "#71717a",
+            }}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            {activeFilterCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-indigo-500 text-[0.5625rem] font-bold text-white">
+                {activeFilterCount}
+              </span>
             )}
           </button>
-          {hasFilters && (
-            <button
-              onClick={clearFilters}
-              className="flex items-center justify-center rounded-xl border border-zinc-800 px-3 py-2.5 text-sm text-zinc-500 transition-all hover:bg-red-500/10 hover:text-red-400"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
         </div>
 
-        {showFilters && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-zinc-800">
-            <div className="space-y-1">
-              <label className="text-xs text-zinc-500">Category</label>
-              <select
-                value={filterCategory}
-                onChange={(e) => {
-                  setFilterCategory(e.target.value);
-                  setPage(1);
-                }}
-                className="w-full px-3 py-2 rounded-xl text-sm text-white bg-zinc-900 border border-zinc-800 focus:border-indigo-500 outline-none"
-              >
-                <option value="">All Categories</option>
-                {categories.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.icon} {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs text-zinc-500">From Date</label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
-                  setPage(1);
-                }}
-                className="w-full px-3 py-2 rounded-xl text-sm text-white bg-zinc-900 border border-zinc-800 focus:border-indigo-500 outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs text-zinc-500">To Date</label>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => {
-                  setEndDate(e.target.value);
-                  setPage(1);
-                }}
-                className="w-full px-3 py-2 rounded-xl text-sm text-white bg-zinc-900 border border-zinc-800 focus:border-indigo-500 outline-none"
-              />
-            </div>
+        {activeFilterCount > 0 && (
+          <div className="flex items-center justify-between rounded-xl px-3.5 py-2.5" style={panel}>
+            <span className="truncate text-xs text-zinc-400">
+              {activeFilterCount} filter{activeFilterCount > 1 ? "s" : ""} ·{" "}
+              {formatCurrency(pageTotal)} shown
+            </span>
+            <button
+              onClick={clearFilters}
+              className="shrink-0 text-xs font-medium text-indigo-400"
+            >
+              Clear
+            </button>
           </div>
         )}
-      </div>
 
-      <div
-        className="rounded-2xl overflow-hidden"
-        style={{
-          background: "rgb(15,15,18)",
-          border: "1px solid rgb(28,28,35)",
-        }}
-      >
+        {/* List */}
         {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
+          <div className="flex justify-center py-16">
+            <Loader2 className="h-7 w-7 animate-spin text-indigo-400" />
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 space-y-3 text-zinc-600">
-            <Receipt className="w-12 h-12" />
-            <p className="font-medium">No expenses found</p>
-            <p className="text-sm text-zinc-700">
-              {search || hasFilters
-                ? "Try adjusting your search or filters"
-                : "Add your first expense to get started"}
+        ) : grouped.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+            <div
+              className="flex h-14 w-14 items-center justify-center rounded-2xl"
+              style={{ background: "rgba(99,102,241,0.1)" }}
+            >
+              <Receipt className="h-6 w-6 text-indigo-400" />
+            </div>
+            <p className="font-medium text-zinc-400">No expenses found</p>
+            <p className="max-w-xs text-sm text-zinc-600">
+              {search || activeFilterCount > 0
+                ? "Try adjusting your search or filters."
+                : "Log what you spend and it shows up here, grouped by day."}
             </p>
+            {!search && activeFilterCount === 0 && (
+              <button
+                onClick={() => openSheet(null)}
+                className="mt-1 text-sm font-medium text-indigo-400"
+              >
+                Add your first expense →
+              </button>
+            )}
           </div>
         ) : (
-          <>
-            <div
-              className="hidden grid-cols-12 gap-4 px-5 py-3 border-b text-xs font-medium text-zinc-600 uppercase tracking-wider lg:grid"
-              style={{ borderColor: "rgb(28,28,35)" }}
-            >
-              <div className="col-span-1">Date</div>
-              <div className="col-span-4">Description</div>
-              <div className="col-span-3">Category</div>
-              <div className="col-span-2">Payment</div>
-              <div className="col-span-1 text-right">Amount</div>
-              <div className="col-span-1 text-right">Actions</div>
-            </div>
+          /* One continuous ledger: day headings are rules inside the list,
+             not a separate card per day. */
+          <div className="overflow-hidden rounded-2xl" style={panel}>
+            {grouped.map(([date, rows], groupIndex) => (
+              <div key={date}>
+                <div
+                  className="flex items-baseline justify-between gap-3 px-4 py-2.5"
+                  style={{
+                    background: "rgb(13,13,16)",
+                    borderTop:
+                      groupIndex === 0 ? "none" : "1px solid rgb(28,28,35)",
+                    borderBottom: "1px solid rgb(28,28,35)",
+                  }}
+                >
+                  <h3 className="truncate text-[0.6875rem] font-medium uppercase tracking-wider text-zinc-500">
+                    {formatDate(date)}
+                  </h3>
+                  <span className="font-syne shrink-0 text-xs font-semibold text-zinc-400">
+                    {formatCurrency(rows.reduce((t, r) => t + r.amount, 0))}
+                  </span>
+                </div>
 
-            {filtered.map((exp) => (
-              <div
-                key={exp._id}
-                className="group grid grid-cols-1 gap-3 border-b px-4 py-4 transition-colors hover:bg-white/[0.02] sm:px-5 lg:grid-cols-12 lg:items-center lg:gap-4"
-                style={{ borderColor: "rgb(22,22,26)" }}
-              >
-                <div className="text-xs text-zinc-500 lg:col-span-1">
-                  {formatDate(exp.date)}
-                </div>
-                <div className="min-w-0 lg:col-span-4">
-                  <span className="block truncate text-sm font-medium text-zinc-200">
-                    {exp.description}
-                  </span>
-                </div>
-                <div className="min-w-0 lg:col-span-3">
-                  {exp.categoryId ? (
-                    <span
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium"
-                      style={{
-                        background: `${exp.categoryId.color}18`,
-                        color: exp.categoryId.color,
-                      }}
+                <div className="divide-hairline">
+                  {rows.map((exp) => (
+                    <button
+                      key={exp._id}
+                      onClick={() => openSheet(exp)}
+                      className="flex w-full items-center gap-3 px-4 py-3.5 text-left tap-dim"
                     >
-                      <span>{exp.categoryId.icon}</span>
-                      <span className="truncate">{exp.categoryId.name}</span>
-                    </span>
-                  ) : (
-                    <span className="text-zinc-600 text-xs">—</span>
-                  )}
-                </div>
-                <div className="lg:col-span-2">
-                  <span className="inline-flex items-center gap-1 text-xs text-zinc-500">
-                    {PAYMENT_ICONS[exp.paymentMethod]}
-                    {PAYMENT_LABELS[exp.paymentMethod] || exp.paymentMethod}
-                  </span>
-                </div>
-                <div className="font-syne text-sm font-bold text-white lg:col-span-1 lg:text-right">
-                  {formatCurrency(exp.amount)}
-                </div>
-                <div className="flex justify-end gap-1 opacity-100 transition-opacity lg:col-span-1 lg:opacity-0 lg:group-hover:opacity-100">
-                  <button
-                    onClick={() => {
-                      setEditingExpense(exp);
-                      setModalOpen(true);
-                    }}
-                    className="p-1.5 rounded-lg text-zinc-500 hover:text-indigo-400 hover:bg-indigo-500/10 transition-colors"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(exp._id)}
-                    disabled={deletingId === exp._id}
-                    className="p-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                  >
-                    {deletingId === exp._id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-3.5 h-3.5" />
-                    )}
-                  </button>
+                      <div
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-base"
+                        style={{
+                          background: `${exp.categoryId?.color || "#6366f1"}1f`,
+                        }}
+                      >
+                        <span>{exp.categoryId?.icon || "💸"}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-zinc-200">
+                          {exp.description ||
+                            exp.categoryId?.name ||
+                            "Expense"}
+                        </div>
+                        <div className="truncate text-xs text-zinc-600">
+                          {exp.categoryId?.name || "Uncategorised"}
+                          {exp.paymentMethod
+                            ? ` · ${PAYMENT_LABELS[exp.paymentMethod] || exp.paymentMethod}`
+                            : ""}
+                        </div>
+                      </div>
+                      <div className="font-syne shrink-0 text-sm font-bold text-white">
+                        {formatCurrency(exp.amount)}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
             ))}
-          </>
+          </div>
         )}
-      </div>
 
-      {pagination && pagination.totalPages > 1 && (
-        <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-center text-zinc-600 sm:text-left">
-            Showing {(page - 1) * 15 + 1}–
-            {Math.min(page * 15, pagination.total)} of {pagination.total}
-          </span>
-          <div className="flex justify-center gap-2 sm:justify-end">
+        {pagination && pagination.totalPages > 1 && (
+          <div className="flex items-center justify-between gap-3 pt-2">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
-              className="p-2 rounded-lg text-zinc-500 hover:text-white border border-zinc-800 hover:border-zinc-600 transition-all disabled:opacity-40"
+              aria-label="Previous page"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-800 text-zinc-400 tap-dim disabled:opacity-40"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="px-4 py-2 rounded-lg text-zinc-300 border border-zinc-800">
-              {page} / {pagination.totalPages}
+            <span className="text-xs text-zinc-500">
+              Page {page} of {pagination.totalPages} · {pagination.total} total
             </span>
             <button
               onClick={() =>
                 setPage((p) => Math.min(pagination.totalPages, p + 1))
               }
               disabled={page === pagination.totalPages}
-              className="p-2 rounded-lg text-zinc-500 hover:text-white border border-zinc-800 hover:border-zinc-600 transition-all disabled:opacity-40"
+              aria-label="Next page"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-800 text-zinc-400 tap-dim disabled:opacity-40"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
+        )}
+      </div>
+
+      <Fab
+        onClick={() => openSheet(null)}
+        label="Expense"
+        icon={<Plus className="h-5 w-5" />}
+      />
+
+      <ExpenseSheet open={sheetOpen} onClose={closeSheet} editing={editing} />
+
+      <SheetModal
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title="Filters"
+        subtitle="Narrow down the list"
+        footer={
+          <div className="flex gap-3">
+            <button
+              onClick={() => {
+                clearFilters();
+                setFiltersOpen(false);
+              }}
+              className="h-12 flex-1 rounded-xl border border-zinc-800 text-sm font-medium text-zinc-400 tap-dim"
+            >
+              Clear all
+            </button>
+            <button
+              onClick={() => setFiltersOpen(false)}
+              className="h-12 flex-1 rounded-xl text-sm font-semibold text-white tap-dim"
+              style={{
+                background:
+                  "linear-gradient(135deg, rgb(99,102,241), rgb(139,92,246))",
+              }}
+            >
+              Show results
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <span className={labelClass}>Category</span>
+            <div className="grid grid-cols-4 gap-2 min-[400px]:grid-cols-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterCategory("");
+                  setPage(1);
+                }}
+                className="flex flex-col items-center gap-1 rounded-xl px-1 py-2.5 tap-dim"
+                style={{
+                  background: !filterCategory
+                    ? "rgba(99,102,241,0.15)"
+                    : "rgb(25,25,30)",
+                  border: `1px solid ${
+                    !filterCategory ? "rgba(99,102,241,0.4)" : "rgb(38,38,50)"
+                  }`,
+                }}
+              >
+                <span className="text-lg leading-none">∗</span>
+                <span
+                  className="text-[0.625rem] leading-tight"
+                  style={{
+                    color: !filterCategory ? "rgb(165,180,252)" : "#71717a",
+                  }}
+                >
+                  All
+                </span>
+              </button>
+              {categories.map((cat) => {
+                const active = filterCategory === cat._id;
+                return (
+                  <button
+                    key={cat._id}
+                    type="button"
+                    onClick={() => {
+                      setFilterCategory(cat._id);
+                      setPage(1);
+                    }}
+                    className="flex flex-col items-center gap-1 rounded-xl px-1 py-2.5 tap-dim"
+                    style={{
+                      background: active ? `${cat.color}22` : "rgb(25,25,30)",
+                      border: `1px solid ${
+                        active ? cat.color : "rgb(38,38,50)"
+                      }`,
+                    }}
+                  >
+                    <span className="text-lg leading-none">{cat.icon}</span>
+                    <span
+                      className="w-full truncate text-center text-[0.625rem] leading-tight"
+                      style={{ color: active ? cat.color : "#71717a" }}
+                    >
+                      {cat.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelClass} htmlFor="filter-from">
+                From
+              </label>
+              <input
+                id="filter-from"
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setPage(1);
+                }}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="filter-to">
+                To
+              </label>
+              <input
+                id="filter-to"
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setPage(1);
+                }}
+                className={inputClass}
+              />
+            </div>
+          </div>
         </div>
-      )}
+      </SheetModal>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import authReducer from './slices/authSlice';
 import categoriesReducer from './slices/categoriesSlice';
 import expensesReducer from './slices/expensesSlice';
+import creditsReducer from './slices/creditsSlice';
 import analyticsReducer from './slices/analyticsSlice';
 
 export const store = configureStore({
@@ -9,6 +10,7 @@ export const store = configureStore({
     auth: authReducer,
     categories: categoriesReducer,
     expenses: expensesReducer,
+    credits: creditsReducer,
     analytics: analyticsReducer,
   },
 });

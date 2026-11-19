@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Syne, DM_Sans } from "next/font/google";
 import "./globals.css";
 import { StoreProvider } from "@/store/store";
@@ -16,9 +16,25 @@ const dmSans = DM_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Spendly — Personal Expense Tracker",
+  title: "Spendly — Spends & Credits Tracker",
   description:
-    "Track your daily expenses, analyze spending patterns, and take control of your finances.",
+    "Track what you spend, log the credits you get back, and see your real net balance.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "Spendly",
+    statusBarStyle: "black-translucent",
+  },
+  formatDetection: { telephone: false },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0a0a0d",
+  colorScheme: "dark",
+  width: "device-width",
+  initialScale: 1,
+  // Lets the dark chrome bleed into the notch / home-indicator areas.
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -33,7 +49,7 @@ export default function RootLayout({
       >
         <StoreProvider>
           {children}
-          <Toaster richColors position="top-right" />
+          <Toaster richColors position="top-center" offset={16} />
         </StoreProvider>
       </body>
     </html>
